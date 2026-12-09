@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null && request.auth.token.admin == true;
+    }
+    function validSettings() {
+      return request.resource.data.youtubeVideoId is string
+        && request.resource.data.youtubeVideoId.size() <= 2048
+        && request.resource.data.footerText is string
+        && request.resource.data.footerText.size() <= 5000
+        && request.resource.data.backgroundImageUrl is string
+        && request.resource.data.backgroundImageUrl.size() <= 2048;
+    }
+    match /siteConfig/main {
+      allow get: if true;
+      allow create: if isAdmin() && validSettings()
+        && request.resource.data.keys().hasOnly(['youtubeVideoId','footerText','backgroundImageUrl']);
+      allow update: if isAdmin() && validSettings()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['youtubeVideoId','footerText','backgroundImageUrl']);
+      allow list, delete: if false;
+    }
+    // Other documents are denied by default. Review existing production rules before deployment.
+  }
+}
