@@ -1,6 +1,7 @@
 // admin.js  (MODULE)
 
 // Firebase imports
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, getIdTokenResult } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import {
   getFirestore,
@@ -23,16 +24,27 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 
-// Simple password (frontend only)
-const PASSWORD = "ASTravel@123";
-
+const auth = getAuth(app);
 const appRoot = document.getElementById("adminApp");
 
-document.addEventListener("DOMContentLoaded", () => {
-  const isLoggedIn = sessionStorage.getItem("as_admin_logged_in") === "1";
-  if (isLoggedIn) {
-    renderDashboard();
-  } else {
+// UI access is only a convenience; Firestore rules enforce admin authorization.
+sessionStorage.removeItem("as_admin_logged_in");
+let authGeneration = 0;
+onAuthStateChanged(auth, async user => {
+  const generation = ++authGeneration;
+  if (!user) { renderLogin(); return; }
+  try {
+    const token = await getIdTokenResult(user, true);
+    if (generation !== authGeneration) return;
+    if (token.claims.admin !== true) {
+      await signOut(auth);
+      alert("This account is not authorized to administer the site.");
+      return;
+    }
+    await renderDashboard();
+  } catch {
+    if (generation !== authGeneration) return;
+    await signOut(auth).catch(() => {});
     renderLogin();
   }
 });
@@ -42,12 +54,14 @@ function renderLogin() {
     <div class="card login-card">
       <h1>Admin Login</h1>
       <p class="login-note">
-        Enter admin password to manage website content (YouTube video, footer text, background image).
+        Sign in with an authorized Firebase administrator account to manage website content (YouTube video, footer text, background image).
       </p>
       <form id="loginForm" class="form">
         <div class="form-group">
+          <label for="admin-email">Email</label>
+          <input type="email" id="admin-email" autocomplete="username" required />
           <label for="admin-password">Password</label>
-          <input type="password" id="admin-password" placeholder="Enter admin password" required />
+          <input type="password" id="admin-password" autocomplete="current-password" required />
         </div>
         <button type="submit" class="btn full-width">Login</button>
       </form>
@@ -55,15 +69,15 @@ function renderLogin() {
   `;
 
   const form = document.getElementById("loginForm");
-  form.addEventListener("submit", (e) => {
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const pwd = document.getElementById("admin-password").value;
-    if (pwd === PASSWORD) {
-      sessionStorage.setItem("as_admin_logged_in", "1");
-      renderDashboard();
-    } else {
-      alert("Incorrect password");
-    }
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try {
+      await signInWithEmailAndPassword(auth, document.getElementById("admin-email").value.trim(), document.getElementById("admin-password").value);
+    } catch {
+      alert("Sign-in failed. Check your credentials or contact the administrator.");
+    } finally { button.disabled = false; }
   });
 }
 
@@ -124,14 +138,14 @@ async function renderDashboard() {
   `;
 
   document.getElementById("logoutBtn").addEventListener("click", () => {
-    sessionStorage.removeItem("as_admin_logged_in");
-    renderLogin();
+    signOut(auth).catch(() => alert('Logout failed. Please retry.'));
   });
 
   // Load existing config
   await loadSettingsIntoForm();
 
   const form = document.getElementById("settingsForm");
+  if (!form) return;
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     await saveSettingsFromForm();
@@ -183,6 +197,7 @@ async function loadSettingsIntoForm() {
 
 async function saveSettingsFromForm() {
   try {
+    if (!auth.currentUser || (await getIdTokenResult(auth.currentUser)).claims.admin !== true) throw Error("Unauthorized");
     const youtubeInput = document.getElementById("youtube-id").value.trim();
     const footerInput = document.getElementById("footer-text").value.trim();
     const bgInput = document.getElementById("bg-url").value.trim();
